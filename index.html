@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>足球体彩业绩报表</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #f0f4f8; color: #1a1a2e; line-height: 1.5; }
+        .container { max-width: 850px; margin: auto; padding: 20px; }
+        .header { text-align: center; padding: 20px 0; }
+        .header h1 { font-size: 2rem; color: #0a2540; }
+        .tabs { display: flex; gap: 10px; margin: 20px 0; }
+        .tab-btn { flex: 1; padding: 12px; background: #fff; border: 2px solid #e0e0e0; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 16px; }
+        .tab-btn.active { background: #0275d8; color: #fff; border-color: #0275d8; }
+        .card { background: white; border-radius: 14px; padding: 20px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.03); }
+        table { width: 100%; border-collapse: collapse; margin: 15px 0; font-size: 14px; }
+        th, td { padding: 10px; text-align: center; border-bottom: 1px solid #eef2f7; }
+        th { background: #f8fafd; font-weight: 600; color: #334155; }
+        .input-group { display: flex; gap: 10px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+        input, button { padding: 8px 14px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; }
+        button { background: #0275d8; color: white; border: none; cursor: pointer; font-weight: 600; transition: 0.2s; }
+        button:hover { opacity: 0.9; }
+        button.danger { background: #d9534f; }
+        button.success { background: #2e7d32; }
+        .alert { color: #d9534f; background: #f8d7da; padding: 10px; border-radius: 8px; margin: 10px 0; }
+        .rank-first { background-color: #fff7d6; }
+        .rank-last { background-color: #ffe6e6; }
+        .hidden { display: none; }
+        .summary-box { background: #f9fafb; padding: 16px; border-radius: 10px; border: 1px solid #e5e7eb; }
+        .summary-box p { margin: 5px 0; }
+        @media (max-width: 600px) {
+            .container { padding: 10px; }
+            .input-group { flex-direction: column; align-items: flex-start; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>⚽ 足球体彩业绩日报</h1>
+        <p style="color: #6b7280;">数据云端存储 · 手机电脑随时查</p>
+    </div>
+
+    <div class="tabs">
+        <button class="tab-btn active" id="tabView" onclick="switchTab('view')">📋 查看日报</button>
+        <button class="tab-btn" id="tabAdmin" onclick="switchTab('admin')">🔐 管理员</button>
+    </div>
+
+    <!-- ===== 查看面板 ===== -->
+    <div id="panelView" class="card">
+        <div class="input-group" style="justify-content: center;">
+            <label style="font-weight:600;">选择日期：</label>
+            <input type="date" id="viewDate" />
+            <button onclick="refreshView()">🔄 刷新</button>
+            <button class="success" onclick="exportExcel()">📥 一键下载Excel</button>
+        </div>
+        <table id="recordTable">
+            <thead>
+                <tr>
+                    <th>排名</th><th>员工</th><th>出单笔数</th><th>新人出票</th><th>出票张数</th><th>单日业绩</th><th>状态</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+        <div id="shopSummary" class="summary-box"></div>
+    </div>
+
+    <!-- ===== 管理员面板 ===== -->
+    <div id="panelAdmin" class="card hidden">
+        <!-- 登录界面 -->
+        <div id="loginArea">
+            <h3>管理员登录</h3>
+            <div class="input-group">
+                <input type="email" id="adminEmail" placeholder="邮箱" required />
+                <input type="password" id="adminPassword" placeholder="密码" required />
+                <button onclick="adminLogin()">登录</button>
+            </div>
+            <div id="loginError" class="alert hidden"></div>
+            <p style="color: #6b7280; font-size: 14px;">* 使用在 Supabase 中创建的管理员账号</p>
+        </div>
+
+        <!-- 管理功能区域 -->
+        <div id="adminPanel" class="hidden">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <h3>📝 管理面板 - <span id="todayDate"></span></h3>
+                <button class="danger" onclick="adminLogout()">退出登录</button>
+            </div>
+
+            <div class="card" style="background: #f9fafb;">
+                <h4>➕ 添加新员工</h4>
+                <div class="input-group">
+                    <input type="text" id="newEmpName" placeholder="输入员工姓名" />
+                    <button onclick="addEmployee()">添加</button>
+                </div>
+            </div>
+
+            <div id="employeeList" class="card">
+                <h4>📊 今日业绩填写</h4>
+                <div id="empForms"></div>
+            </div>
+
+            <div class="card" style="background: #f9fafb;">
+                <h4>💵 店铺兑奖</h4>
+                <div class="input-group">
+                    <label>今日兑奖金额：</label>
+                    <input type="number" step="0.01" id="rewardExpense" value="0" />
+                </div>
+                <button class="success" onclick="saveAllRecords()">💾 一键保存所有数据</button>
+                <span id="saveMsg" style="margin-left: 12px; color: #2e7d32; font-weight: 600;"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ======================================
+    // ⚠️ 把下面两个值换成你自己的 Supabase 信息
+    // ======================================
+    const SUPABASE_URL = 'https://gtcuhhreynpwjhevhcxr.supabase.co/rest/v1/';   // 替换！
+    const SUPABASE_ANON_KEY = 'sb_publishable_32NJ6kct1ivezwYMGhAKIw_LhS_9Wbg';         // 替换！
+    // ======================================
+
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    let currentUser = null;
+
+    window.onload = function() {
+        document.getElementById('viewDate').valueAsDate = new Date();
+        refreshView();
+    };
+
+    function switchTab(tab) {
+        document.getElementById('panelView').classList.toggle('hidden', tab !== 'view');
+        document.getElementById('panelAdmin').classList.toggle('hidden', tab !== 'admin');
+        document.getElementById('tabView').classList.toggle('active', tab === 'view');
+        document.getElementById('tabAdmin').classList.toggle('active', tab === 'admin');
+        if (tab === 'view') refreshView();
+        if (tab === 'admin' && currentUser) renderAdmin();
+    }
+
+    // ========== 查看日报 ==========
+    async function refreshView() {
+        const date = document.getElementById('viewDate').value;
+        if (!date) return;
+
+        // 获取员工
+        const { data: employees } = await supabase.from('employees').select('*');
+        // 获取当日业绩
+        const { data: records } = await supabase.from('daily_records').select('*').eq('date', date);
+        // 获取店铺兑奖
+        const { data: shop } = await supabase.from('shop_daily').select('*').eq('date', date).maybeSingle();
+        const reward = shop ? parseFloat(shop.reward_expense) : 0;
+
+        if (!employees) return;
+
+        // 合并数据
+        let merged = employees.map(emp => {
+            const rec = records ? records.find(r => r.employee_id === emp.id) : null;
+            return {
+                name: emp.name,
+                order_count: rec ? rec.order_count : 0,
+                new_tickets: rec ? rec.new_tickets : 0,
+                ticket_count: rec ? rec.ticket_count : 0,
+                daily_sales: rec ? parseFloat(rec.daily_sales) : 0
+            };
+        });
+
+        // 按单日业绩降序排序
+        merged.sort((a, b) => b.daily_sales - a.daily_sales);
+
+        // 找倒数第一（有业绩的最后一名）
+        let lastPositiveIdx = -1;
+        for (let i = merged.length - 1; i >= 0; i--) {
+            if (merged[i].daily_sales > 0) {
+                lastPositiveIdx = i;
+                break;
+            }
+        }
+
+        // 添加排名和状态
+        merged = merged.map((item, idx) => {
+            let status = '';
+            if (idx === 0 && item.daily_sales > 0) status = '🥇 第一名';
+            else if (idx === 1 && item.daily_sales > 0) status = '🥈 第二名';
+            if (idx === lastPositiveIdx && item.daily_sales > 0) status = '🔻 倒数第一';
+            return { ...item, status, rank: idx + 1 };
+        });
+
+        // 渲染表格
+        const tbody = document.querySelector('#recordTable tbody');
+        tbody.innerHTML = '';
+        merged.forEach(row => {
+            const tr = document.createElement('tr');
+            if (row.status.includes('倒数')) tr.classList.add('rank-last');
+            else if (row.status.includes('第一名')) tr.classList.add('rank-first');
+            tr.innerHTML = `
+                <td>${row.rank}</td>
+                <td><strong>${row.name}</strong></td>
+                <td>${row.order_count}</td>
+                <td>${row.new_tickets}</td>
+                <td>${row.ticket_count}</td>
+                <td>${row.daily_sales.toFixed(2)}</td>
+                <td>${row.status}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        // 店铺汇总
+        const totalSales = merged.reduce((sum, r) => sum + r.daily_sales, 0);
+        const totalTickets = merged.reduce((sum, r) => sum + r.ticket_count, 0);
+        const settlement = totalSales - reward;
+
+        document.getElementById('shopSummary').innerHTML = `
+            <h4>📊 店铺当日汇总</h4>
+            <p>总销业绩：<strong>${totalSales.toFixed(2)}</strong>   |   总出票数：<strong>${totalTickets}</strong></p>
+            <p>兑奖金额：<strong>${reward.toFixed(2)}</strong>   |   结算额（业绩-兑奖）：<strong>${settlement.toFixed(2)}</strong></p>
+        `;
+    }
+
+    // 导出 Excel
+    function exportExcel() {
+        const table = document.getElementById('recordTable');
+        const date = document.getElementById('viewDate').value;
+        const wb = XLSX.utils.table_to_book(table, {sheet: "业绩报表"});
+        // 追加汇总信息
+        const summaryText = document.getElementById('shopSummary').innerText;
+        const ws = wb.Sheets["业绩报表"];
+        XLSX.utils.sheet_add_aoa(ws, [[''], ['店铺汇总：', summaryText.replace(/\n/g, ' ')]);
+        XLSX.writeFile(wb, `足球体彩业绩_${date}.xlsx`);
+    }
+
+    // ========== 管理员功能 ==========
+    async function adminLogin() {
+        const email = document.getElementById('adminEmail').value;
+        const password = document.getElementById('adminPassword').value;
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) {
+            document.getElementById('loginError').textContent = '登录失败：' + error.message;
+            document.getElementById('loginError').classList.remove('hidden');
+        } else {
+            currentUser = data.user;
+            document.getElementById('loginArea').classList.add('hidden');
+            document.getElementById('adminPanel').classList.remove('hidden');
+            document.getElementById('todayDate').textContent = new Date().toISOString().split('T')[0];
+            await renderAdmin();
+        }
+    }
+
+    async function adminLogout() {
+        await supabase.auth.signOut();
+        currentUser = null;
+        document.getElementById('loginArea').classList.remove('hidden');
+        document.getElementById('adminPanel').classList.add('hidden');
+        document.getElementById('adminEmail').value = '';
+        document.getElementById('adminPassword').value = '';
+    }
+
+    async function renderAdmin() {
+        const today = new Date().toISOString().split('T')[0];
+        // 获取所有员工
+        const { data: employees } = await supabase.from('employees').select('*');
+        // 获取今日已有记录
+        const { data: records } = await supabase.from('daily_records').select('*').eq('date', today);
+        // 获取店铺兑奖
+        const { data: shop } = await supabase.from('shop_daily').select('*').eq('date', today).maybeSingle();
+        document.getElementById('rewardExpense').value = shop ? shop.reward_expense : 0;
+
+        const empFormsDiv = document.getElementById('empForms');
+        empFormsDiv.innerHTML = '';
+        if (!employees) return;
+
+        employees.forEach(emp => {
+            const rec = records ? records.find(r => r.employee_id === emp.id) : null;
+            const div = document.createElement('div');
+            div.className = 'input-group';
+            div.style.marginBottom = '15px';
+            div.style.padding = '10px';
+            div.style.background = '#fff';
+            div.style.borderRadius = '8px';
+            div.innerHTML = `
+                <strong style="min-width: 90px;">${emp.name}</strong>
+                <button class="danger" onclick="deleteEmployee(${emp.id})" style="font-size:12px; padding:4px 8px;">🗑️ 删除</button>
+                <label>出单笔数 <input type="number" min="0" id="order_${emp.id}" value="${rec ? rec.order_count : 0}" style="width:70px;"></label>
+                <label>新人出票 <input type="number" min="0" id="new_${emp.id}" value="${rec ? rec.new_tickets : 0}" style="width:70px;"></label>
+                <label>出票张数 <input type="number" min="0" id="ticket_${emp.id}" value="${rec ? rec.ticket_count : 0}" style="width:70px;"></label>
+                <label>单日业绩 <input type="number" step="0.01" id="sales_${emp.id}" value="${rec ? parseFloat(rec.daily_sales) : 0}" style="width:90px;"></label>
+            `;
+            empFormsDiv.appendChild(div);
+        });
+    }
+
+    async function addEmployee() {
+        const name = document.getElementById('newEmpName').value.trim();
+        if (!name) return alert('请输入员工姓名');
+        const { error } = await supabase.from('employees').insert({ name });
+        if (error) return alert('添加失败：' + error.message);
+        document.getElementById('newEmpName').value = '';
+        await renderAdmin();
+    }
+
+    async function deleteEmployee(id) {
+        if (!confirm('删除员工将同时删除其所有历史业绩，确定删除吗？')) return;
+        const { error } = await supabase.from('employees').delete().eq('id', id);
+        if (error) return alert('删除失败：' + error.message);
+        await renderAdmin();
+    }
+
+    async function saveAllRecords() {
+        const today = new Date().toISOString().split('T')[0];
+        const { data: employees } = await supabase.from('employees').select('*');
+        if (!employees) return;
+        const msg = document.getElementById('saveMsg');
+        msg.textContent = '保存中...';
+
+        // 遍历保存每个员工的今日业绩
+        for (const emp of employees) {
+            const order = parseInt(document.getElementById(`order_${emp.id}`)?.value) || 0;
+            const newT = parseInt(document.getElementById(`new_${emp.id}`)?.value) || 0;
+            const ticket = parseInt(document.getElementById(`ticket_${emp.id}`)?.value) || 0;
+            const sales = parseFloat(document.getElementById(`sales_${emp.id}`)?.value) || 0;
+
+            const { error } = await supabase.from('daily_records').upsert({
+                employee_id: emp.id,
+                date: today,
+                order_count: order,
+                new_tickets: newT,
+                ticket_count: ticket,
+                daily_sales: sales
+            }, { onConflict: 'employee_id, date' });
+            if (error) {
+                msg.textContent = '❌ 保存失败：' + error.message;
+                return;
+            }
+        }
+
+        // 保存店铺兑奖
+        const reward = parseFloat(document.getElementById('rewardExpense').value) || 0;
+        const { error: shopErr } = await supabase.from('shop_daily').upsert({
+            date: today,
+            reward_expense: reward
+        }, { onConflict: 'date' });
+
+        if (shopErr) {
+            msg.textContent = '❌ 兑奖保存失败：' + shopErr.message;
+            return;
+        }
+        msg.textContent = '✅ 所有数据保存成功！';
+        setTimeout(() => msg.textContent = '', 3000);
+    }
+</script>
+</body>
+</html>
